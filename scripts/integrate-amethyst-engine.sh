@@ -1228,6 +1228,48 @@ if old_exit in activity:
 elif "Launcher startup failed before the home screen opened." not in activity:
     raise SystemExit("Could not patch TestStorageActivity.exit().")
 
+old_startup_sequence = """            startupStatus.setText("Preparing Java engine components…");
+            AsyncAssetManager.unpackComponents(this);
+            AsyncAssetManager.unpackSingleFiles(this);
+
+            Intent intent = new Intent(this, LauncherActivity.class);
+            startActivity(intent);
+            finish();"""
+new_startup_sequence = """            startupStatus.setText("Preparing Java engine components…");
+            Thread componentPreparation = new Thread(() -> {
+                try {
+                    AsyncAssetManager.unpackComponentsAndWait(getApplicationContext());
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        AsyncAssetManager.unpackSingleFiles(getApplicationContext());
+                        Intent intent = new Intent(TestStorageActivity.this, LauncherActivity.class);
+                        startActivity(intent);
+                        finish();
+                    });
+                } catch (Throwable error) {
+                    Log.e("TSIStartup", "Amethyst engine component preparation failed.", error);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        launchStarted = false;
+                        startupProgress.setVisibility(View.GONE);
+                        startupStatus.setText("TSI Launcher could not prepare its game engine.");
+                        startupError.setText(Log.getStackTraceString(error));
+                        startupError.setVisibility(View.VISIBLE);
+                        startupRetry.setVisibility(View.VISIBLE);
+                    });
+                }
+            }, "tsi-engine-bootstrap");
+            componentPreparation.start();"""
+if activity.count(old_startup_sequence) != 1:
+    raise SystemExit(
+        "Expected exactly one TestStorageActivity asynchronous startup handoff; "
+        f"found {activity.count(old_startup_sequence)}"
+    )
+activity = activity.replace(old_startup_sequence, new_startup_sequence, 1)
+if "unpackComponentsAndWait(getApplicationContext())" not in activity:
+    raise SystemExit("TestStorageActivity does not wait for engine component preparation.")
+activity_path.write_text(activity)
+
 activity_path.write_text(activity)
 
 layout = """<?xml version="1.0" encoding="utf-8"?>
