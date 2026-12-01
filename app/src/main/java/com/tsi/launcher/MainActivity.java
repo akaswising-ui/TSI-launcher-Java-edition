@@ -72,7 +72,6 @@ public final class MainActivity extends Activity {
         gameInstaller = new JavaGameInstaller(getApplicationContext(), directoryManager);
         instanceRepository = new GameInstanceRepository(getApplicationContext());
         buildDashboard();
-        loadAccountAndInstance();
         refreshVersions();
         requestLegacyStorageIfNeeded();
     }
@@ -80,7 +79,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        refreshAccount();
+        loadAccountAndInstance();
     }
 
     @Override
