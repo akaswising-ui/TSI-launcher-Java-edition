@@ -1299,6 +1299,237 @@ if not layout_path.is_file() or "tsi_startup_status" not in layout_path.read_tex
 print("Installed visible TSI startup screen and actionable startup error reporting.")
 PY
 
+
+# Make Amethyst component extraction single-flight and waitable. The original
+# launcher queued extraction and immediately opened its UI; TSI could then start
+# the JVM while Cacio, security, installer or LWJGL files were still being copied.
+python3 - "$AMETHYST_ROOT" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+path = root / "app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/tasks/AsyncAssetManager.java"
+source = path.read_text()
+
+def replace_once(text, old, new, label):
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"Expected exactly one {label}; found {count}")
+    return text.replace(old, new, 1)
+
+old_unpack = """    public static void unpackComponents(Context ctx){
+        ProgressLayout.setProgress(ProgressLayout.EXTRACT_COMPONENTS, 0);
+        sExecutorService.execute(() -> {
+            try {
+                unpackComponent(ctx, "caciocavallo", false);
+                unpackComponent(ctx, "caciocavallo17", false);
+                // Since the Java module system doesn't allow multiple JARs to declare the same module,
+                // we repack them to a single file here
+                unpackLwjglNatives(ctx);
+                unpackComponent(ctx, "lwjgl3/3.3.3", false);
+                unpackComponent(ctx, "lwjgl3/3.4.1", false);
+                unpackComponent(ctx, "security", true);
+                unpackComponent(ctx, "arc_dns_injector", true);
+                unpackComponent(ctx, "MioLibPatcher", true);
+                unpackComponent(ctx, "forge_installer", true);
+            } catch (IOException e) {
+                Log.e("AsyncAssetManager", "Failed to unpack components !",e );
+            }
+            ProgressLayout.clearProgress(ProgressLayout.EXTRACT_COMPONENTS);
+        });
+    }"""
+new_unpack = """    private static final Object COMPONENT_UNPACK_LOCK = new Object();
+    private static java.util.concurrent.Future<?> sComponentUnpackFuture;
+
+    private static java.util.concurrent.Future<?> ensureComponentUnpackScheduled(Context ctx) {
+        synchronized (COMPONENT_UNPACK_LOCK) {
+            if (sComponentUnpackFuture != null && sComponentUnpackFuture.isDone()) {
+                try {
+                    sComponentUnpackFuture.get();
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    return sComponentUnpackFuture;
+                } catch (java.util.concurrent.ExecutionException |
+                         java.util.concurrent.CancellationException error) {
+                    // A failed extraction is safe to retry because component version
+                    // markers are written only after every component file is verified.
+                    sComponentUnpackFuture = null;
+                }
+            }
+
+            if (sComponentUnpackFuture == null) {
+                ProgressLayout.setProgress(ProgressLayout.EXTRACT_COMPONENTS, 0);
+                sComponentUnpackFuture = sExecutorService.submit(() -> {
+                    try {
+                        unpackComponent(ctx, "caciocavallo", false);
+                        unpackComponent(ctx, "caciocavallo17", false);
+                        // Since the Java module system doesn't allow multiple JARs to declare the same module,
+                        // we repack them to a single file here.
+                        unpackLwjglNatives(ctx);
+                        unpackComponent(ctx, "lwjgl3/3.3.3", false);
+                        unpackComponent(ctx, "lwjgl3/3.4.1", false);
+                        unpackComponent(ctx, "security", true);
+                        unpackComponent(ctx, "arc_dns_injector", true);
+                        unpackComponent(ctx, "MioLibPatcher", true);
+                        unpackComponent(ctx, "forge_installer", true);
+                    } catch (IOException error) {
+                        throw new IllegalStateException("Failed to unpack Amethyst engine components.", error);
+                    } finally {
+                        ProgressLayout.clearProgress(ProgressLayout.EXTRACT_COMPONENTS);
+                    }
+                });
+            }
+            return sComponentUnpackFuture;
+        }
+    }
+
+    /** Queue component extraction once; legacy callers may continue without blocking. */
+    public static void unpackComponents(Context ctx) {
+        ensureComponentUnpackScheduled(ctx);
+    }
+
+    /**
+     * Wait until every Amethyst component has finished extracting before the JVM
+     * launch pipeline is entered. Must be called from a background thread.
+     */
+    public static void unpackComponentsAndWait(Context ctx) throws IOException {
+        java.util.concurrent.Future<?> future = ensureComponentUnpackScheduled(ctx);
+        try {
+            future.get(120L, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new java.io.InterruptedIOException(
+                    "Interrupted while preparing Amethyst engine components.");
+        } catch (java.util.concurrent.TimeoutException error) {
+            throw new IOException(
+                    "Amethyst engine component extraction exceeded the 120-second launch limit.", error);
+        } catch (java.util.concurrent.ExecutionException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof IllegalStateException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            if (cause instanceof IOException) throw (IOException) cause;
+            throw new IOException("Amethyst engine component extraction failed.", cause);
+        }
+    }"""
+source = replace_once(source, old_unpack, new_unpack, "single-flight waitable component extraction")
+
+old_component = """    private static void unpackComponent(Context ctx, String component, boolean privateDirectory) throws IOException {
+        AssetManager am = ctx.getAssets();
+        String rootDir = privateDirectory ? Tools.DIR_DATA : Tools.DIR_GAME_HOME;
+
+        File versionFile = new File(rootDir + "/" + component + "/version");
+        InputStream is = am.open("components/" + component + "/version");
+        if(!versionFile.exists()) {
+            if (versionFile.getParentFile().exists() && versionFile.getParentFile().isDirectory()) {
+                FileUtils.deleteDirectory(versionFile.getParentFile());
+            }
+            versionFile.getParentFile().mkdir();
+
+            Log.i("UnpackPrep", component + ": Pack was installed manually, or does not exist, unpacking new...");
+            String[] fileList = am.list("components/" + component);
+            for(String s : fileList) {
+                Tools.copyAssetFile(ctx, "components/" + component + "/" + s, rootDir + "/" + component, true);
+            }
+        } else {
+            FileInputStream fis = new FileInputStream(versionFile);
+            String release1 = Tools.read(is);
+            String release2 = Tools.read(fis);
+            if (!release1.equals(release2)) {
+                if (versionFile.getParentFile().exists() && versionFile.getParentFile().isDirectory()) {
+                    FileUtils.deleteDirectory(versionFile.getParentFile());
+                }
+                versionFile.getParentFile().mkdir();
+
+                String[] fileList = am.list("components/" + component);
+                for (String fileName : fileList) {
+                    Tools.copyAssetFile(ctx, "components/" + component + "/" + fileName, rootDir + "/" + component, true);
+                }
+            } else {
+                Log.i("UnpackPrep", component + ": Pack is up-to-date with the launcher, continuing...");
+            }
+        }
+    }"""
+new_component = """    private static void unpackComponent(Context ctx, String component, boolean privateDirectory) throws IOException {
+        AssetManager am = ctx.getAssets();
+        String rootDir = privateDirectory ? Tools.DIR_DATA : Tools.DIR_GAME_HOME;
+        File componentDirectory = new File(rootDir, component);
+        File versionFile = new File(componentDirectory, "version");
+        String assetRoot = "components/" + component;
+        String expectedVersion;
+        try (InputStream versionInput = am.open(assetRoot + "/version")) {
+            expectedVersion = Tools.read(versionInput);
+        }
+
+        String[] fileList = am.list(assetRoot);
+        if (fileList == null || fileList.length == 0) {
+            throw new IOException("Amethyst component has no packaged files: " + component);
+        }
+
+        boolean complete = versionFile.isFile() && versionFile.length() > 0L;
+        if (complete) {
+            try (FileInputStream installedVersion = new FileInputStream(versionFile)) {
+                complete = expectedVersion.equals(Tools.read(installedVersion));
+            }
+        }
+        if (complete) {
+            for (String fileName : fileList) {
+                if ("version".equals(fileName)) continue;
+                File installedFile = new File(componentDirectory, fileName);
+                if (!installedFile.isFile() || installedFile.length() <= 0L) {
+                    complete = false;
+                    break;
+                }
+            }
+        }
+
+        if (complete) {
+            Log.i("UnpackPrep", component + ": Pack is complete and up-to-date.");
+            return;
+        }
+
+        Log.i("UnpackPrep", component + ": Extracting or repairing an incomplete component.");
+        if (componentDirectory.exists()) FileUtils.deleteDirectory(componentDirectory);
+        if (!componentDirectory.isDirectory() && !componentDirectory.mkdirs()) {
+            throw new IOException("Cannot create Amethyst component directory: " + componentDirectory);
+        }
+
+        // Copy payloads first. The version file is the completion marker and
+        // must be installed last so an interrupted extraction is never trusted.
+        for (String fileName : fileList) {
+            if ("version".equals(fileName)) continue;
+            Tools.copyAssetFile(ctx, assetRoot + "/" + fileName, componentDirectory.getAbsolutePath(), true);
+        }
+        Tools.copyAssetFile(ctx, assetRoot + "/version", componentDirectory.getAbsolutePath(), true);
+
+        if (!versionFile.isFile() || versionFile.length() <= 0L) {
+            throw new IOException("Amethyst component completion marker was not installed: " + component);
+        }
+        for (String fileName : fileList) {
+            if ("version".equals(fileName)) continue;
+            File installedFile = new File(componentDirectory, fileName);
+            if (!installedFile.isFile() || installedFile.length() <= 0L) {
+                throw new IOException("Amethyst component file is missing after extraction: " +
+                        component + "/" + fileName);
+            }
+        }
+        try (FileInputStream installedVersion = new FileInputStream(versionFile)) {
+            if (!expectedVersion.equals(Tools.read(installedVersion))) {
+                throw new IOException("Amethyst component version does not match its packaged version: " + component);
+            }
+        }
+    }"""
+source = replace_once(source, old_component, new_component, "component extraction completion-marker ordering")
+
+if "unpackComponentsAndWait(Context ctx)" not in source:
+    raise SystemExit("Waitable Amethyst component extraction is missing.")
+if "component version does not match its packaged version" not in source:
+    raise SystemExit("Amethyst component validation is missing.")
+path.write_text(source)
+print("Integrated serialized, waitable and self-repairing Amethyst component extraction.")
+PY
+
+
 mkdir -p "$APP_ROOT/src/main/java/com/tsi/launcher"
 cp -a "$TSI_JAVA_ROOT/." "$APP_ROOT/src/main/java/com/tsi/launcher/"
 
