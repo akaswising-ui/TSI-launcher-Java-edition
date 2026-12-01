@@ -110,7 +110,13 @@ public final class AmethystEngineBridge {
         listener.onProgress("Preparing Amethyst SDL, LWJGL, graphics, audio and input components…");
 
         Class<?> assetManager = Class.forName("net.kdt.pojavlaunch.tasks.AsyncAssetManager");
-        assetManager.getMethod("unpackComponents", Context.class).invoke(null, context);
+        try {
+            assetManager.getMethod("unpackComponentsAndWait", Context.class).invoke(null, context);
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            Throwable cause = error.getTargetException() == null ? error : error.getTargetException();
+            if (cause instanceof Exception) throw (Exception) cause;
+            throw new IOException("Amethyst engine component extraction failed.", cause);
+        }
 
         File gameRoot = AmethystStoragePaths.gameHome(context);
         long deadline = SystemClock.elapsedRealtime() + 90_000L;
