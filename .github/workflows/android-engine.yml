@@ -154,6 +154,8 @@ jobs:
               "Lcom/tsi/launcher/MainActivity;",
               "Lcom/tsi/launcher/VirtualMachineControllerActivity;",
               "Lcom/tsi/launcher/runtime/AmethystEngineBridge;",
+              "unpackComponentsAndWait",
+              "component version does not match its packaged version",
               "Lcom/tsi/launcher/runtime/LwjglJarSanitizer;",
               "LWJGL package sealing is present in signed JAR(s) that cannot be safely rewritten: ",
               "Repaired org.lwjgl package sealing in ",
