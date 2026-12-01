@@ -44,6 +44,7 @@ public final class VirtualMachineControllerActivity extends Activity {
     private Button installButton;
     private Button startButton;
     private boolean busy;
+    private boolean waitingForEngineReturn;
     private List<DetectedJavaRuntime> runtimes = new ArrayList<>();
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -61,6 +62,19 @@ public final class VirtualMachineControllerActivity extends Activity {
         runtimePreference = preferences.getString("java_runtime", "Auto");
         buildUi();
         refreshInspection();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (waitingForEngineReturn) {
+            waitingForEngineReturn = false;
+            busy = false;
+            if (refreshButton != null) refreshButton.setEnabled(true);
+            if (installButton != null) installButton.setEnabled(true);
+            if (startButton != null) startButton.setEnabled(false);
+            setStatus("Returned from Minecraft. Rechecking launch requirements…");
+            refreshInspection();
+        }
     }
 
     @Override protected void onDestroy() {
@@ -280,12 +294,14 @@ public final class VirtualMachineControllerActivity extends Activity {
                 AmethystEngineBridge.prepare(this, update -> main.post(() -> setStatus(update)));
                 main.post(() -> {
                     try {
+                        waitingForEngineReturn = true;
                         AmethystEngineBridge.launch(this, versionId, heapMb, runtime, playerName,
                                 instanceId, null, null, null, 0, false);
                         setStatus("Starting Minecraft " + versionId + "…");
                     } catch (Exception error) {
+                        waitingForEngineReturn = false;
                         busy = false;
-                        startButton.setEnabled(true);
+                        startButton.setEnabled(inspection != null && inspection.isReadyToLaunch());
                         refreshButton.setEnabled(true);
                         setStatus("Engine launch failed: " + message(error));
                     }
