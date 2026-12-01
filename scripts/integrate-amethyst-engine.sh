@@ -1414,6 +1414,93 @@ new_unpack = """    private static final Object COMPONENT_UNPACK_LOCK = new Obje
     }"""
 source = replace_once(source, old_unpack, new_unpack, "single-flight waitable component extraction")
 
+old_native_unpack = """    private static void unpackLwjglNatives(Context ctx) throws IOException {
+        AssetManager am = ctx.getAssets();
+        String rootDir = Tools.DIR_DATA;
+        String sArch = archAsStringAndroid(getDeviceArchitecture());
+
+        String[] lwjglVersions = {"3.3.3", "3.4.1"};
+        for (String lwjglVer : lwjglVersions) {
+            File versionFile = new File(Tools.DIR_GAME_HOME + String.format("/lwjgl3/%s/version", lwjglVer));
+            InputStream is = am.open("components/lwjgl3/" + lwjglVer + "/version");
+            String pathToLwjglNatives = String.format("lwjgl-%s-natives/", lwjglVer) + sArch;
+
+            boolean shouldUpdate = true;
+            if (versionFile.exists()) {
+                FileInputStream fis = new FileInputStream(versionFile);
+                String release1 = Tools.read(is);
+                String release2 = Tools.read(fis);
+                if (release1.equals(release2))
+                    shouldUpdate = false;
+            }
+
+            if (shouldUpdate) {
+                Log.i("UnpackLwjgl", lwjglVer + " was installed manually, or does not exist, unpacking new...");
+                String[] fileList = am.list("components/" + pathToLwjglNatives);
+                for (String fileName : fileList) {
+                    Tools.copyAssetFile(ctx, "components/" + pathToLwjglNatives + "/" + fileName, rootDir + "/" + pathToLwjglNatives, true);
+                }
+            } else {
+                Log.i("UnpackLwjgl", lwjglVer + " is up-to-date with the launcher, continuing...");
+            }
+        }
+    }"""
+new_native_unpack = """    private static void unpackLwjglNatives(Context ctx) throws IOException {
+        AssetManager am = ctx.getAssets();
+        String rootDir = Tools.DIR_DATA;
+        String sArch = archAsStringAndroid(getDeviceArchitecture());
+
+        String[] lwjglVersions = {"3.3.3", "3.4.1"};
+        for (String lwjglVer : lwjglVersions) {
+            File versionFile = new File(Tools.DIR_GAME_HOME + String.format("/lwjgl3/%s/version", lwjglVer));
+            String pathToLwjglNatives = String.format("lwjgl-%s-natives/", lwjglVer) + sArch;
+            String versionAsset = "components/lwjgl3/" + lwjglVer + "/version";
+            String expectedVersion;
+            try (InputStream versionInput = am.open(versionAsset)) {
+                expectedVersion = Tools.read(versionInput);
+            }
+
+            String[] fileList = am.list("components/" + pathToLwjglNatives);
+            if (fileList == null || fileList.length == 0) {
+                throw new IOException("LWJGL native package is empty: " + pathToLwjglNatives);
+            }
+
+            File nativeDirectory = new File(rootDir, pathToLwjglNatives);
+            boolean shouldUpdate = !versionFile.isFile();
+            if (!shouldUpdate) {
+                try (FileInputStream installedVersion = new FileInputStream(versionFile)) {
+                    shouldUpdate = !expectedVersion.equals(Tools.read(installedVersion));
+                }
+            }
+            if (!shouldUpdate) {
+                for (String fileName : fileList) {
+                    File nativeFile = new File(nativeDirectory, fileName);
+                    if (!nativeFile.isFile() || nativeFile.length() <= 0L) {
+                        shouldUpdate = true;
+                        Log.w("UnpackLwjgl", "LWJGL native asset is missing or empty: " + nativeFile);
+                        break;
+                    }
+                }
+            }
+
+            if (shouldUpdate) {
+                Log.i("UnpackLwjgl", lwjglVer + " native assets are stale or incomplete; extracting...");
+                for (String fileName : fileList) {
+                    Tools.copyAssetFile(ctx, "components/" + pathToLwjglNatives + "/" + fileName,
+                            nativeDirectory.getAbsolutePath(), true);
+                }
+                for (String fileName : fileList) {
+                    File nativeFile = new File(nativeDirectory, fileName);
+                    if (!nativeFile.isFile() || nativeFile.length() <= 0L) {
+                        throw new IOException("LWJGL native asset is missing after extraction: " + nativeFile);
+                    }
+                }
+            } else {
+                Log.i("UnpackLwjgl", lwjglVer + " native assets are complete and up-to-date.");
+            }
+        }
+    }"""
+source = replace_once(source, old_native_unpack, new_native_unpack, "LWJGL native extraction completeness validation");
 old_component = """    private static void unpackComponent(Context ctx, String component, boolean privateDirectory) throws IOException {
         AssetManager am = ctx.getAssets();
         String rootDir = privateDirectory ? Tools.DIR_DATA : Tools.DIR_GAME_HOME;
