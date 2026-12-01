@@ -1504,7 +1504,9 @@ new_native_unpack = """    private static void unpackLwjglNatives(Context ctx) t
 
             String[] fileList = am.list("components/" + pathToLwjglNatives);
             if (fileList == null || fileList.length == 0) {
-                throw new IOException("LWJGL native package is empty: " + pathToLwjglNatives);
+                Log.i("UnpackLwjgl", "No loose native payload for " + pathToLwjglNatives +
+                        "; using the packaged Android native AAR libraries.");
+                continue;
             }
 
             File nativeDirectory = new File(rootDir, pathToLwjglNatives);
