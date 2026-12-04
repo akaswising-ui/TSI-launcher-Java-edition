@@ -256,6 +256,7 @@ jobs:
             gh release upload "$RELEASE_TAG" "$APK" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$RELEASE_TAG" --title "TSI Launcher Java Edition Engine APK" \
               --notes "Engine-integrated Java Edition APK. Includes the Amethyst Android JVM/game host. Original launcher icon and Pojav game engine retained. Debug build for testing; device-level game launch tests are still required. Verify the APK with the published SHA-256 checksum." \
+              --target "$GITHUB_SHA" \
               --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$RELEASE_TAG" "$APK" \
@@ -268,3 +269,7 @@ jobs:
           # Upload the checksum in a separate request. This keeps the release
           # asset hash synchronized without batching APK and checksum uploads.
           gh release upload "$RELEASE_TAG" "$CHECKSUM" --clobber --repo "$GITHUB_REPOSITORY"
+          # Remove the obsolete pre-engine dashboard APK alias from this rolling
+          # release so users see only the actual engine-integrated download.
+          gh release delete-asset "$RELEASE_TAG" "app-debug.apk" --yes \
+            --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || true
