@@ -249,19 +249,22 @@ jobs:
         run: |
           set -euo pipefail
           APK=out/TSI-Launcher-engine-debug.apk
-          # Publish one canonical APK asset. The checksum remains in the Actions
-          # artifact; batching same-run aliases/checksum assets caused uploads.github.com
-          # to return 404 for the final asset despite a successful Gradle build.
+          CHECKSUM=out/TSI-Launcher-engine-debug.apk.sha256
+          test -s "$APK"
+          test -s "$CHECKSUM"
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$APK" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$RELEASE_TAG" --title "TSI Launcher Java Edition Engine APK" \
-              --notes "Engine-integrated Java Edition APK. Includes the Amethyst Android JVM/game host. Original launcher icon and Pojav game engine retained. Debug build for testing; device-level game launch tests are still required." \
+              --notes "Engine-integrated Java Edition APK. Includes the Amethyst Android JVM/game host. Original launcher icon and Pojav game engine retained. Debug build for testing; device-level game launch tests are still required. Verify the APK with the published SHA-256 checksum." \
               --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$RELEASE_TAG" "$APK" \
               --repo "$GITHUB_REPOSITORY" \
               --title "TSI Launcher Java Edition Engine APK" \
-              --notes "Engine-integrated Java Edition APK. Includes the Amethyst Android JVM/game host. Original launcher icon and Pojav game engine retained. Debug build for testing; device-level game launch tests are still required." \
+              --notes "Engine-integrated Java Edition APK. Includes the Amethyst Android JVM/game host. Original launcher icon and Pojav game engine retained. Debug build for testing; device-level game launch tests are still required. Verify the APK with the published SHA-256 checksum." \
               --prerelease \
               --target "$GITHUB_SHA"
           fi
+          # Upload the checksum in a separate request. This keeps the release
+          # asset hash synchronized without batching APK and checksum uploads.
+          gh release upload "$RELEASE_TAG" "$CHECKSUM" --clobber --repo "$GITHUB_REPOSITORY"
