@@ -562,7 +562,7 @@ public final class JavaRuntimeManager {
      * compare advertised size and SHA-1 when the manifest supplies them.
      */
     static boolean isVerifiedGameFile(File file, String sha1, long expectedSize) {
-        if (!file.isFile()) return false;
+        if (!file.isFile() || file.length() <= 0L) return false;
         if (expectedSize >= 0L && file.length() != expectedSize) return false;
         if (sha1 != null && sha1.matches("[a-fA-F0-9]{40}")) {
             return com.tsi.launcher.data.MinecraftAssetLayout.hasExpectedSha1(file, sha1);
