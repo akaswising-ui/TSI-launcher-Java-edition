@@ -561,7 +561,7 @@ public final class JavaRuntimeManager {
      * Mirrors the installer's integrity policy for cached launcher artifacts:
      * compare advertised size and SHA-1 when the manifest supplies them.
      */
-    private static boolean isVerifiedGameFile(File file, String sha1, long expectedSize) {
+    static boolean isVerifiedGameFile(File file, String sha1, long expectedSize) {
         if (!file.isFile()) return false;
         if (expectedSize >= 0L && file.length() != expectedSize) return false;
         if (sha1 != null && sha1.matches("[a-fA-F0-9]{40}")) {
