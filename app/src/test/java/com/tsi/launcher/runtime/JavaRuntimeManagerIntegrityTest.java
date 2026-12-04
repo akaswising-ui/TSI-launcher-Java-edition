@@ -52,6 +52,13 @@ public final class JavaRuntimeManagerIntegrityTest {
     }
 
     @Test
+    public void rejectsEmptyCachedArtifact() throws Exception {
+        File empty = write("empty.jar", new byte[0]);
+
+        assertFalse(JavaRuntimeManager.isVerifiedGameFile(empty, "", 0L));
+    }
+
+    @Test
     public void rejectsMissingCachedArtifact() throws Exception {
         File missing = new File(temporary.getRoot(), "missing.jar");
 
