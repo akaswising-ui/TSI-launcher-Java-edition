@@ -106,8 +106,8 @@ public final class JavaRuntimeManager {
                     long expectedSize = download.optLong("size", -1L);
                     File clientJar = new File(new File(new File(root, "versions"), clientOwner.id),
                             clientOwner.id + ".jar");
-                    clientJarValid = clientJar.isFile() &&
-                            (expectedSize <= 0L || clientJar.length() == expectedSize);
+                    String expectedSha1 = download.optString("sha1", "").trim();
+                    clientJarValid = isVerifiedGameFile(clientJar, expectedSha1, expectedSize);
                 }
 
                 Map<String, LibraryEntry> libraryArtifacts = new LinkedHashMap<>();
@@ -125,13 +125,13 @@ public final class JavaRuntimeManager {
                         File libraryRoot = librariesRoot.getCanonicalFile();
                         File local = new File(librariesRoot, relativePath).getCanonicalFile();
                         if (!local.getPath().startsWith(libraryRoot.getPath() + File.separator)) continue;
-                        libraryArtifacts.put(relativePath, new LibraryEntry(local, artifact.getSize()));
+                        libraryArtifacts.put(relativePath, new LibraryEntry(
+                                local, artifact.getSha1(), artifact.getSize()));
                     }
                 }
                 libraryCount = libraryArtifacts.size();
                 for (LibraryEntry entry : libraryArtifacts.values()) {
-                    if (entry.file.isFile() && entry.file.length() > 0L &&
-                            (entry.expectedSize <= 0L || entry.file.length() == entry.expectedSize)) {
+                    if (isVerifiedGameFile(entry.file, entry.expectedSha1, entry.expectedSize)) {
                         installedLibraryCount++;
                     }
                 }
@@ -154,8 +154,9 @@ public final class JavaRuntimeManager {
                 if (assetIndexId != null) {
                     File assetIndexFile = new File(new File(assetsRoot, "indexes"), assetIndexId + ".json");
                     long expectedIndexSize = assetIndexMetadata.optLong("size", -1L);
-                    assetIndexExists = assetIndexFile.isFile() && assetIndexFile.length() > 0L &&
-                            (expectedIndexSize <= 0L || assetIndexFile.length() == expectedIndexSize);
+                    String expectedIndexSha1 = assetIndexMetadata.optString("sha1", "").trim();
+                    assetIndexExists = isVerifiedGameFile(
+                            assetIndexFile, expectedIndexSha1, expectedIndexSize);
 
                     if (assetIndexExists) {
                         JSONObject indexJson = new JSONObject(readText(assetIndexFile));
@@ -556,11 +557,27 @@ public final class JavaRuntimeManager {
         }
     }
 
+    /**
+     * Mirrors the installer's integrity policy for cached launcher artifacts:
+     * compare advertised size and SHA-1 when the manifest supplies them.
+     */
+    static boolean isVerifiedGameFile(File file, String sha1, long expectedSize) {
+        if (!file.isFile() || file.length() <= 0L) return false;
+        if (expectedSize >= 0L && file.length() != expectedSize) return false;
+        if (sha1 != null && sha1.matches("[a-fA-F0-9]{40}")) {
+            return com.tsi.launcher.data.MinecraftAssetLayout.hasExpectedSha1(file, sha1);
+        }
+        return expectedSize >= 0L ? file.length() == expectedSize : file.length() > 0L;
+    }
+
     private static final class LibraryEntry {
         final File file;
+        final String expectedSha1;
         final long expectedSize;
-        LibraryEntry(File file, long expectedSize) {
+
+        LibraryEntry(File file, String expectedSha1, long expectedSize) {
             this.file = file;
+            this.expectedSha1 = expectedSha1;
             this.expectedSize = expectedSize;
         }
     }
