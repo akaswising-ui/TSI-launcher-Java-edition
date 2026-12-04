@@ -309,7 +309,7 @@ public final class VirtualMachineControllerActivity extends Activity {
             } catch (Exception error) {
                 main.post(() -> {
                     busy = false;
-                    startButton.setEnabled(true);
+                    startButton.setEnabled(inspection != null && inspection.isReadyToLaunch());
                     refreshButton.setEnabled(true);
                     setStatus("Engine preparation failed: " + message(error));
                 });
